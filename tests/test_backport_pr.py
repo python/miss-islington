@@ -137,6 +137,42 @@ async def test_merged_pr_with_backport_label(branch):
         assert gh.post_url == "/repos/python/cpython/issues/1/comments"
 
 
+async def test_merged_pr_ignores_meta_backport_labels():
+    # Bedevere expands the meta labels into "needs backport to X.Y" labels.
+    data = {
+        "action": "closed",
+        "pull_request": {
+            "merged": True,
+            "number": 1,
+            "merged_by": {"login": "Mariatta"},
+            "user": {"login": "Mariatta"},
+            "merge_commit_sha": "f2393593c99dd2d3ab8bfab6fcc5ddee540518a9",
+        },
+        "repository": {
+            "issues_url": "https://api.github.com/repos/python/cpython/issues/1"
+        },
+        "installation": {"id": "123"}
+    }
+    event = sansio.Event(data, event="pull_request", delivery_id="1")
+
+    getitem = {
+        "https://api.github.com/repos/python/cpython/issues/1": {
+            "labels_url": "https://api.github.com/repos/python/cpython/issues/1/labels{/name}"
+        },
+        "https://api.github.com/repos/python/cpython/issues/1/labels": [
+            {"name": "needs backport to bugfix branches"},
+            {"name": "needs backport to all branches"},
+            {"name": "needs backport to 3.14"},
+        ],
+    }
+
+    gh = FakeGH(getitem=getitem)
+    with mock.patch("miss_islington.tasks.backport_task.delay") as delay:
+        await backport_pr.router.dispatch(event, gh)
+        assert [call.args[1] for call in delay.call_args_list] == ["3.14"]
+    assert "I'm working now to backport this PR to: 3.14.\n" in gh.post_data["body"]
+
+
 async def test_merged_pr_with_backport_label_thank_pr_author():
     data = {
         "action": "closed",
