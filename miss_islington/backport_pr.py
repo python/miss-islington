@@ -1,6 +1,7 @@
 import asyncio
 import os
 import random
+import re
 
 import gidgethub.routing
 from kombu import exceptions as kombu_ex
@@ -9,6 +10,7 @@ from redis import exceptions as redis_ex
 from . import tasks, util
 
 EASTER_EGG = "I'm not a witch! I'm not a witch!"
+BACKPORT_LABEL_RE = re.compile(r"needs backport to (\d+\.\d+)")
 
 router = gidgethub.routing.Router()
 
@@ -34,10 +36,13 @@ async def backport_pr(event, gh, *args, **kwargs):
             )
             pr_labels = await gh.getitem(gh_issue["labels_url"])
 
+        # Only "needs backport to X.Y" names a branch. Bedevere expands the
+        # "needs backport to bugfix branches" and "needs backport to all
+        # branches" meta labels into those, so they're skipped here.
         branches = [
-            label["name"].split()[-1]
+            match[1]
             for label in pr_labels
-            if label["name"].startswith("needs backport to")
+            if (match := BACKPORT_LABEL_RE.fullmatch(label["name"]))
         ]
         installation_id = event.data["installation"]["id"]
         if branches:
